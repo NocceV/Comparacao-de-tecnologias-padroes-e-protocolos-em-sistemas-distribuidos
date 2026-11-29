@@ -1,27 +1,3 @@
-"""
-Medição de CONSUMO DE CPU E MEMÓRIA por tecnologia.
-
-Método
-------
-Para cada tecnologia (REST, SOAP, gRPC, WebSocket, GraphQL, Webhook, SSE):
-
- 1. Aquecimento (não medido) nos 3 serviços da tecnologia.
- 2. Janela OCIOSA de `idle_s` segundos (sem carga) -> taxa de CPU ociosa
-    (inclui o scraping do Prometheus a cada 5 s) e memória em repouso.
- 3. Janela de CARGA: 3 x R requisições (R por serviço, ordem embaralhada com
-    semente fixa) com `concurrency` clientes simultâneos. Idêntica para todas
-    as tecnologias.
- 4. Leitura dos contadores cumulativos de cgroup (via API do Docker Engine,
-    sem executar processos dentro dos contêineres medidos):
-      * tempo de CPU = Δ cpu_usage.total_usage  (exato, não é amostragem);
-      * CPU líquida  = CPU bruta - taxa_ociosa x duração_da_carga;
-      * throttling   = Δ throttled_periods / Δ throttled_time (cota CFS de 0,5 vCPU);
-      * memória      = working set (usage - inactive_file), amostrada a ~4 Hz.
- Todos os 3 contêineres de uma tecnologia são somados.
-
-Todos os contêineres possuem exatamente o mesmo limite (0,5 vCPU, 256 MiB),
-portanto as diferenças refletem o custo da tecnologia, não da infraestrutura.
-"""
 from __future__ import annotations
 
 import argparse
@@ -55,14 +31,12 @@ def measure_protocol(proto: str, per_service: int, concurrency: int, warm: int, 
     warmup(combos, warm)
     time.sleep(1.0)
 
-    # --- janela ociosa -------------------------------------------------------
     a = _read_all(names)
     time.sleep(idle_s)
     b = _read_all(names)
     idle_cpu_rate = {n: (b[n]["cpu_ns"] - a[n]["cpu_ns"]) / 1e9 / (b[n]["t"] - a[n]["t"]) for n in names}
     mem_idle = sum(b[n]["mem_bytes"] for n in names)
 
-    # --- janela de carga -----------------------------------------------------
     plan = [(s, i) for s in lab.SERVICES for i in range(1, per_service + 1)]
     random.Random(seed).shuffle(plan)
     start = _read_all(names)
@@ -97,7 +71,6 @@ def measure_protocol(proto: str, per_service: int, concurrency: int, warm: int, 
     lat_ok = [r[1] for r in results if r[0]]
     client = lab.summarize(lat_ok, total, wall)
 
-    # CPU exata (soma dos 3 contêineres)
     cpu_gross_s = sum((end[n]["cpu_ns"] - start[n]["cpu_ns"]) for n in names) / 1e9
     load_dur = max(end[n]["t"] for n in names) - min(start[n]["t"] for n in names)
     idle_cpu_total = sum(idle_cpu_rate.values()) * load_dur
@@ -106,7 +79,6 @@ def measure_protocol(proto: str, per_service: int, concurrency: int, warm: int, 
     thr_periods = sum(end[n]["throttled_periods"] - start[n]["throttled_periods"] for n in names)
     thr_s = sum(end[n]["throttled_ns"] - start[n]["throttled_ns"] for n in names) / 1e9
 
-    # CPU instantânea (janelas >= 0.25 s entre amostras) e memória por instante
     mem_series = []
     cpu_windows = []
     last = None

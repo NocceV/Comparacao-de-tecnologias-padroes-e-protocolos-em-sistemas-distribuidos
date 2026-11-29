@@ -1,18 +1,3 @@
-"""
-Utilitários compartilhados da bateria final de experimentos.
-
-Responsabilidades
------------------
-* Catálogo oficial de serviços, protocolos, contêineres e portas.
-* Definição dos três cenários de rede/carga (ideal, realista, crítico).
-* Emulação de rede (atraso, jitter e perda de pacotes) com `tc netem`,
-  aplicada via contêiner auxiliar (sidecar) que compartilha o namespace de
-  rede do serviço alvo -- não é necessário alterar as imagens dos serviços.
-* Leitura de métricas de CPU/memória diretamente da API do Docker Engine
-  (contadores cumulativos de cgroup), sem executar nada dentro dos
-  contêineres medidos (zero overhead de medição nos serviços).
-* Estatística descritiva padronizada (média, mediana, desvio-padrão, p95, p99).
-"""
 from __future__ import annotations
 
 import json
@@ -34,9 +19,6 @@ if sys.platform == "win32":
     except Exception:
         pass
 
-# --------------------------------------------------------------------------
-# Catálogo
-# --------------------------------------------------------------------------
 SERVICES: List[str] = ["user", "message", "event"]
 PROTOCOLS: List[str] = ["rest", "soap", "grpc", "websocket", "graphql", "webhook", "sse"]
 PROTOCOL_LABEL = {
@@ -68,16 +50,6 @@ def container_names(protocol: Optional[str] = None) -> List[str]:
     return [f"{s}-{p}" for p in protos for s in SERVICES]
 
 
-# --------------------------------------------------------------------------
-# Cenários (derivados do test_plan.md, escalonados para o ambiente local)
-# --------------------------------------------------------------------------
-# Atraso/jitter/perda são aplicados na interface de saída (eth0) de cada
-# contêiner de serviço, i.e., no caminho de RESPOSTA servidor -> cliente.
-# O atraso configurado equivale, portanto, ao acréscimo de RTT.
-# delay +/- jitter segue distribuição uniforme do netem:
-#   realista: 75 +/- 25 ms  => 50..100 ms     (plano: 50-100 ms)
-#   crítico : 350 +/- 150ms => 200..500 ms    (plano: 200-500 ms)
-# Perda: ponto médio das faixas do plano (2-3 % e 10-15 %).
 SCENARIOS: Dict[str, dict] = {
     "ideal": dict(
         label="Ideal", delay_ms=0, jitter_ms=0, loss_pct=0.0,
@@ -164,9 +136,6 @@ def apply_scenario_network(name: str, containers: Optional[Iterable[str]] = None
     return netem_apply_all(containers, sc["delay_ms"], sc["jitter_ms"], sc["loss_pct"])
 
 
-# --------------------------------------------------------------------------
-# Health-check
-# --------------------------------------------------------------------------
 def _grpc_up(port: int) -> bool:
     import socket
     try:
@@ -200,29 +169,18 @@ def wait_all_healthy(timeout_s: int = 300, containers: Optional[Iterable[str]] =
     return not pending
 
 
-# --------------------------------------------------------------------------
-# Docker Engine API (CPU / memória)
-# --------------------------------------------------------------------------
 _client = None
 
 
 def docker_client():
     global _client
     if _client is None:
-        import docker  # type: ignore
+        import docker
         _client = docker.from_env(timeout=30)
     return _client
 
 
 def read_container_stats(name: str) -> dict:
-    """Leitura instantânea de contadores cgroup via API do Docker Engine.
-
-    cpu_ns            : tempo de CPU cumulativo consumido pelo contêiner (ns)
-    throttled_periods : nº cumulativo de períodos CFS em que houve throttling
-    throttled_ns      : tempo cumulativo de throttling (ns)
-    mem_bytes         : working set = usage - inactive_file (mesma definição do `docker stats`)
-    mem_limit         : limite de memória configurado (bytes)
-    """
     s = docker_client().containers.get(name).stats(stream=False, one_shot=True)
     cpu = s.get("cpu_stats", {})
     thr = cpu.get("throttling_data", {}) or {}
@@ -255,14 +213,11 @@ def container_health_report() -> List[dict]:
                 "memory_swap": st["HostConfig"].get("MemorySwap"),
                 "pids_limit": st["HostConfig"].get("PidsLimit"),
             })
-        except Exception as e:  # pragma: no cover
+        except Exception as e:
             out.append({"name": name, "error": str(e)})
     return out
 
 
-# --------------------------------------------------------------------------
-# Estatística
-# --------------------------------------------------------------------------
 def percentile(values: List[float], p: float) -> float:
     """Percentil por interpolação linear (equivalente a numpy.percentile padrão)."""
     if not values:
@@ -293,9 +248,7 @@ def summarize(lat_ok_ms: List[float], n_total: int, wall_s: float) -> dict:
         "min_latency_ms": round(min(lat_ok_ms), 3) if lat_ok_ms else None,
         "max_latency_ms": round(max(lat_ok_ms), 3) if lat_ok_ms else None,
         "wall_time_s": round(wall_s, 4),
-        # Vazão total = requisições disparadas / tempo decorrido (inclui falhas)
         "throughput_rps": round(n_total / wall_s, 3) if wall_s > 0 else 0.0,
-        # Vazão útil (goodput) = apenas respostas bem-sucedidas / tempo decorrido
         "goodput_rps": round(n_ok / wall_s, 3) if wall_s > 0 else 0.0,
     }
 
@@ -306,9 +259,6 @@ def save_json(path: str, data) -> None:
         json.dump(data, f, indent=2, ensure_ascii=False)
 
 
-# --------------------------------------------------------------------------
-# Prometheus
-# --------------------------------------------------------------------------
 PROM_QUERY = "http://localhost:9090/api/v1/query"
 PROM_METRICS = [
     "http_requests_total", "grpc_requests_total", "ws_messages_total", "ws_connections_total",

@@ -1,25 +1,3 @@
-"""
-ORQUESTRADOR AUTOMÁTICO DA BATERIA FINAL (3 cenários + resiliência + relatório)
-
-Uso (dentro de `root/`):
-    python run_all_scenarios.py                 # executa tudo, do zero
-    python run_all_scenarios.py --resume RUN_ID # retoma uma execução interrompida
-    python run_all_scenarios.py --quick         # versão curta, apenas para testar o pipeline
-
-Etapas (cada uma é gravada em state.json e pode ser retomada):
-  0. preparação : sobe o Docker Compose (limites idênticos de CPU/RAM), aguarda
-                  health-check, constrói o sidecar do netem, registra o ambiente
-                  e executa a validação funcional (pytest).
-  1. grpc_variation : experimento controlado do gRPC (rede ideal).
-  2. para cada cenário (ideal, realista, crítico):
-        aplica netem -> determinístico + estocástico -> CPU/memória ->
-        remove netem -> snapshot do Prometheus.
-  3. resiliência : falhas de conexão (blackout e restart de contêiner).
-  4. relatório   : gráficos, tabelas LaTeX/Markdown e guia de decisão.
-
-Não requer intervenção: os logs ficam em results/final/<RUN_ID>/orchestrator.log.
-A rede é sempre restaurada ao final (mesmo em caso de erro).
-"""
 from __future__ import annotations
 
 import argparse
@@ -42,7 +20,7 @@ if not os.path.exists(PY):
     PY = sys.executable
 
 sys.path.insert(0, SCRIPTS)
-import lab_utils as lab  # noqa: E402
+import lab_utils as lab
 
 SCENARIO_ORDER = ["ideal", "realista", "critico"]
 
@@ -78,8 +56,7 @@ class Run:
         json.dump(self.state, open(self.state_path, "w", encoding="utf-8"), indent=2)
 
     def py(self, args: list, label: str, timeout: int | None = None) -> int:
-        """Executa um script Python do diretório tests/scripts, ecoando a saída no log."""
-        self.log(f"▶ {label}: {' '.join(args)}")
+        self.log(f"[RUN] {label}: {' '.join(args)}")
         env = os.environ.copy()
         env["PYTHONIOENCODING"] = "utf-8"
         env["PYTHONPATH"] = SCRIPTS
@@ -87,21 +64,21 @@ class Run:
                              stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
         t0 = time.time()
         with open(self.log_path, "a", encoding="utf-8") as lf:
-            for line in p.stdout:  # type: ignore
+            for line in p.stdout:
                 lf.write("    " + line)
                 lf.flush()
                 if timeout and time.time() - t0 > timeout:
                     p.kill()
-                    self.log(f"⏱ {label} excedeu {timeout}s e foi interrompido")
+                    self.log(f"[TIMEOUT] {label} excedeu {timeout}s e foi interrompido")
                     break
         p.wait()
-        self.log(f"{'✅' if p.returncode == 0 else '❌'} {label} terminou (código {p.returncode}) em {time.time() - t0:.0f}s")
+        status = "OK" if p.returncode == 0 else "ERRO"
+        self.log(f"[{status}] {label} terminou (codigo {p.returncode}) em {time.time() - t0:.0f}s")
         return p.returncode
 
 
 def keep_awake():
     if sys.platform == "win32":
-        # ES_CONTINUOUS | ES_SYSTEM_REQUIRED: impede a suspensão do Windows durante a bateria
         ctypes.windll.kernel32.SetThreadExecutionState(0x80000000 | 0x00000001)
 
 
@@ -153,9 +130,7 @@ def stage_prepare(run: Run, skip_up: bool):
         "network_emulation": "tc netem na interface eth0 de cada contêiner de serviço (caminho de resposta)",
     }
     lab.save_json(os.path.join(run.dir, "manifest.json"), manifest)
-    # Validação funcional (não bloqueante). Executada por domínio, pois os módulos de teste usam
-    # o mesmo nome de pacote (`protos`) em cada pasta e colidiriam em uma única sessão do pytest.
-    run.log("Executando validação funcional (pytest por domínio)...")
+    run.log("Executando validacao funcional (pytest por dominio)...")
     summary, outputs = {}, []
     for dom in ("user", "message", "event"):
         r = subprocess.run([PY, "-m", "pytest", os.path.join(ROOT, "tests", "validacao_funcional", dom), "-q", "-p",
@@ -257,17 +232,17 @@ def main():
             try:
                 stage_scenario(run, sc)
             except Exception:
-                run.log(f"❌ erro no cenário {sc}:\n{traceback.format_exc()}")
+                run.log(f"[ERRO] cenario {sc}:\n{traceback.format_exc()}")
                 run.mark(f"scenario_{sc}", traceback.format_exc()[-400:])
         try:
             stage_resilience(run)
         except Exception:
-            run.log(f"❌ erro na resiliência:\n{traceback.format_exc()}")
+            run.log(f"[ERRO] resiliencia:\n{traceback.format_exc()}")
             run.mark("resilience", traceback.format_exc()[-400:])
         stage_report(run)
-        run.log("🎉 BATERIA FINAL CONCLUÍDA. Resultados em: " + run.dir)
+        run.log("BATERIA FINAL CONCLUIDA. Resultados em: " + run.dir)
     except Exception:
-        run.log(f"❌ ERRO FATAL:\n{traceback.format_exc()}")
+        run.log(f"[ERRO FATAL]\n{traceback.format_exc()}")
         run.mark("fatal", traceback.format_exc()[-400:])
         raise
     finally:

@@ -1,10 +1,3 @@
-"""
-Gerador do MATERIAL FINAL: gráficos (300 DPI), tabelas LaTeX/Markdown, guia de decisão
-e relatório consolidado a partir de uma execução de `run_all_scenarios.py`.
-
-Tudo é calculado diretamente dos JSON brutos (tests/results/final/<RUN_ID>/);
-nenhum número é digitado manualmente. Saída em docs/material_final/.
-"""
 from __future__ import annotations
 
 import argparse
@@ -18,10 +11,10 @@ from datetime import datetime
 import matplotlib
 
 matplotlib.use("Agg")
-import matplotlib.pyplot as plt  # noqa: E402
-import numpy as np  # noqa: E402
+import matplotlib.pyplot as plt
+import numpy as np
 
-import lab_utils as lab  # noqa: E402
+import lab_utils as lab
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 OUT = os.path.join(ROOT, "docs", "material_final")
@@ -39,7 +32,6 @@ plt.rcParams.update({"font.family": "sans-serif", "font.size": 10, "axes.titlesi
                      "axes.labelsize": 11, "legend.fontsize": 9, "figure.dpi": 150})
 
 
-# --------------------------------------------------------------------------- util
 def jload(path):
     return json.load(open(path, encoding="utf-8")) if os.path.exists(path) else None
 
@@ -92,7 +84,6 @@ def write(path, text):
     print("arquivo:", path)
 
 
-# --------------------------------------------------------------------------- dados
 class Data:
     def __init__(self, run_dir):
         self.dir = run_dir
@@ -133,7 +124,6 @@ class Data:
         return sorted(lab.PROTOCOLS, key=lambda p: (self.det(sc, p) or {}).get("avg_latency_ms") or 1e9)
 
 
-# --------------------------------------------------------------------------- figuras
 def fig_latency(D: Data):
     order = D.order()
     fig, ax = plt.subplots(figsize=(11, 5.5))
@@ -469,7 +459,6 @@ def fig_prometheus(D: Data):
     save_fig(fig, "fig10_telemetria_prometheus.png")
 
 
-# --------------------------------------------------------------------------- tabelas
 def tables(D: Data):
     order = D.order()
     md = {}
@@ -644,7 +633,6 @@ def tables(D: Data):
     return md
 
 
-# --------------------------------------------------------------------------- guia de decisão
 def decision_guide(D: Data):
     def d(sc, p, f):
         x = D.det(sc, p)
@@ -717,7 +705,6 @@ def decision_guide(D: Data):
     return md
 
 
-# --------------------------------------------------------------------------- relatório
 def copy_raw(D: Data):
     dst = os.path.join(OUT, "dados_brutos")
     if os.path.exists(dst):
@@ -890,8 +877,8 @@ def main():
               fig_resilience, fig_grpc, fig_prometheus, update_legacy_figures):
         try:
             f(D)
-        except Exception as e:  # uma figura com problema não deve impedir as demais
-            print(f"⚠️ {f.__name__}: {type(e).__name__}: {e}")
+        except Exception as e:
+            print(f"[AVISO] {f.__name__}: {type(e).__name__}: {e}")
     md = tables(D)
     g = decision_guide(D)
     write(os.path.join(OUT, "guia_de_decisao.md"), g)

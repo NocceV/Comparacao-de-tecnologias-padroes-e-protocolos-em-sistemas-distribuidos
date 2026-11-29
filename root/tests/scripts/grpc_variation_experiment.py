@@ -1,24 +1,3 @@
-"""
-Experimento controlado: por que a latência média do gRPC sobe no tráfego misturado?
-
-Hipótese testada
-----------------
-No regime determinístico o gRPC executa 100 chamadas consecutivas por serviço
-reutilizando o canal HTTP/2 já aberto; o custo da PRIMEIRA chamada (criação
-preguiçosa do canal, handshake TCP + HTTP/2, resolução de endereço) é diluído em
-100 amostras. No regime estocástico existem apenas 10 chamadas gRPC por serviço
-(30 no total, intercaladas com outros protocolos); a mesma chamada "fria" passa a
-pesar 1/10 da amostra por serviço. Além disso, o intervalo entre chamadas gRPC
-consecutivas aumenta (outros protocolos são executados no meio).
-
-O script mede, na rede IDEAL e com R repetições:
-  E : latência da 1ª chamada (canal frio) x 2ª chamada (canal quente) por serviço
-  A : isolado, SEM aquecimento (condição "legada")      - 3 x 100 chamadas
-  B : isolado, COM aquecimento                          - 3 x 100 chamadas
-  C : misturado (7 protocolos, 210 req.), SEM aquecimento - 30 chamadas gRPC
-  D : misturado, COM aquecimento                         - 30 chamadas gRPC
-e compara as médias, decompondo a diferença entre C e A.
-"""
 from __future__ import annotations
 
 import argparse
@@ -94,12 +73,6 @@ GAPS_MS = [0, 5, 20, 50, 100, 250]
 
 
 def gap_sweep(proto: str, calls_per_service: int) -> dict:
-    """Canal/cliente AQUECIDO; varia o intervalo ocioso entre chamadas consecutivas.
-
-    No tráfego misturado, entre duas chamadas gRPC consecutivas o cliente executa
-    ~6 chamadas de outros protocolos (dezenas de ms). Este experimento isola o
-    efeito do tempo ocioso do canal sobre a latência da chamada seguinte.
-    """
     out = {}
     reset_stubs()
     for s in lab.SERVICES:
@@ -134,7 +107,6 @@ def main():
     R = a.repetitions
     mp.RUN_ID = int(time.time() * 1000)
 
-    # E: primeira vs. segunda chamada
     first, second = {s: [] for s in lab.SERVICES}, {s: [] for s in lab.SERVICES}
     for _ in range(R):
         for s in lab.SERVICES:
@@ -168,12 +140,10 @@ def main():
     res["decomposicao"] = {
         "diferenca_misturado_vs_isolado_sem_aquecimento_ms": round(c_m - a_m, 3),
         "diferenca_misturado_vs_isolado_com_aquecimento_ms": round(d_m - b_m, 3),
-        # contribuição teórica da 1ª chamada fria: 3 serviços x excesso / nº de amostras gRPC
         "contribuicao_teorica_cold_isolado_ms": round(3 * excess / 300, 3),
         "contribuicao_teorica_cold_misturado_ms": round(3 * excess / 30, 3),
         "reducao_da_diferenca_pelo_aquecimento_ms": round((c_m - a_m) - (d_m - b_m), 3),
     }
-    # F: efeito do intervalo ocioso entre chamadas (gRPC) com controle REST
     res["F_gap_sweep_grpc"] = gap_sweep("grpc", a.gap_calls)
     res["F_gap_sweep_rest_controle"] = gap_sweep("rest", a.gap_calls)
     res["gap_sweep_params"] = {"gaps_ms": GAPS_MS, "calls_per_service": a.gap_calls}

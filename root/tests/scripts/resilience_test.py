@@ -1,30 +1,3 @@
-"""
-Teste de RESILIÊNCIA: como cada tecnologia reage quando a conexão falha.
-
-Dois tipos de falha são injetados em um serviço (user-<tecnologia>) enquanto
-um cliente envia requisições a taxa constante (10 req/s, timeout 2 s):
-
-  * BLACKOUT : perda de 100 % dos pacotes de resposta por `blackout_s` segundos
-               (netem `loss 100%`), depois a rede é restabelecida. A conexão
-               TCP/HTTP2 existente sobrevive ou não conforme o protocolo.
-  * RESTART  : `docker restart` do contêiner (queda total do serviço e das
-               conexões, seguida de reinício do processo).
-
-Comportamento do cliente por tecnologia (política padrão da biblioteca):
-  * REST / SOAP / GraphQL / Webhook / SSE : nova conexão HTTP a cada requisição,
-        sem retentativa (mesma política dos demais testes).
-  * WebSocket : UMA conexão persistente; em caso de erro o cliente descarta a
-        conexão e reconecta na próxima tentativa.
-  * gRPC      : UM canal persistente; reconexão automática da biblioteca com o
-        backoff PADRÃO do gRPC (1 s inicial, x1,6, máx. 120 s).
-  * gRPC (backoff ajustado) : mesmo canal persistente, porém com backoff de
-        reconexão limitado a 100 ms - 1 s (opções de canal), para mostrar o
-        efeito da configuração.
-
-Métricas: falhas, indisponibilidade observada pelo cliente (primeira falha ->
-primeiro sucesso seguinte), tempo de recuperação após o fim da falha e latência
-da primeira resposta após recuperação.
-"""
 from __future__ import annotations
 
 import argparse
@@ -52,7 +25,6 @@ DURATION_S = 30.0
 FAULT_AT_S = 8.0
 BLACKOUT_S = 6.0
 
-# Todas as chamadas HTTP dos manipuladores passam a usar timeout uniforme de 2 s
 mp.requests = SimpleNamespace(
     post=lambda *a, **k: _requests.post(*a, **{**k, "timeout": TIMEOUT_S}),
     get=lambda *a, **k: _requests.get(*a, **{**k, "timeout": TIMEOUT_S}),
@@ -83,8 +55,6 @@ class HttpClient:
 
 
 class WebSocketClient:
-    """Conexão persistente com reconexão sob demanda."""
-
     def __init__(self):
         from websockets.sync.client import connect
         self._connect = connect
@@ -158,7 +128,6 @@ def container_of(variant: str) -> str:
 def run_one(variant: str, fault: str) -> dict:
     cname = container_of(variant)
     client = make_client(variant)
-    # aquecimento (não medido): abre conexão/canal
     for _ in range(3):
         try:
             client.call()

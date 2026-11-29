@@ -1,26 +1,3 @@
-"""
-Bateria final de latência/vazão: regimes DETERMINÍSTICO e ESTOCÁSTICO.
-
-Reutiliza os 21 manipuladores (serviço x protocolo) definidos em
-`multiprotocol_random_stress_test.py`, garantindo que as mesmas operações
-sejam executadas nos dois regimes e em todos os cenários.
-
-Regras de rigor estatístico
----------------------------
-* Mesmo número de requisições para TODAS as tecnologias:
-    - determinístico: N requisições por (serviço, protocolo) -> 3N por tecnologia;
-    - estocástico   : k requisições por (serviço, protocolo) -> 3k por tecnologia,
-                      ordem embaralhada com semente fixa (reprodutível).
-* Fase de aquecimento (warm-up) NÃO cronometrada, idêntica para todos
-  (W chamadas por combinação), para que a criação preguiçosa de canais/conexões
-  (ex.: canal gRPC) não contamine a média das primeiras requisições.
-* Latência estatística calculada apenas sobre requisições bem-sucedidas; as
-  falhas são contadas separadamente (taxa de sucesso por tecnologia).
-* Estatísticas: média, mediana, desvio-padrão amostral, p95, p99, mín, máx.
-* Todas as latências brutas são gravadas no JSON para auditoria.
-* Consolidação por tecnologia usa amostra agrupada (pooled): média sobre todas
-  as amostras e vazão = soma das requisições / soma dos tempos.
-"""
 from __future__ import annotations
 
 import argparse
@@ -38,17 +15,15 @@ WARMUP_IDX_BASE = 900_000
 
 
 def _fresh_run_id() -> None:
-    # Garante e-mails/identificadores únicos a cada fase (evita colisões de cadastro)
     mp.RUN_ID = int(time.time() * 1000)
 
 
 def _call(svc: str, proto: str, idx: int):
-    """Executa uma chamada; devolve (latência_ms, ok, tipo_de_falha)."""
     handler = mp.REGISTRY[svc][proto]
     try:
         elapsed, ok = handler(idx)
         return elapsed, bool(ok), (None if ok else "resposta_invalida_ou_rpc_error")
-    except Exception as exc:  # timeout, conexão recusada/resetada, etc.
+    except Exception as exc:
         return 0.0, False, type(exc).__name__
 
 
@@ -107,10 +82,6 @@ def run_deterministic(n: int, warm: int, outdir: str, scenario: str) -> dict:
         if scenario == "ideal":
             combo_results = [_run_combo(svc, proto) for proto in avail]
         else:
-            # Nos cenários com atraso/perda de rede (realista/crítico), cada contêiner
-            # gasta >98% do tempo aguardando o RTT/RTO do tc netem em seu próprio namespace.
-            # Executar os 7 contêineres do domínio em paralelo preserva a execução
-            # estritamente sequencial (1 cliente por contêiner) sem interferência de CPU.
             with concurrent.futures.ThreadPoolExecutor(max_workers=len(avail)) as ex:
                 futs = [ex.submit(_run_combo, svc, proto) for proto in avail]
                 combo_results = [f.result() for f in futs]
@@ -174,7 +145,6 @@ def run_stochastic(k: int, warm: int, concurrency: int, seed: int, outdir: str, 
         s["percentage_of_load"] = round(100.0 * len(rs) / total, 4)
         s["error_kinds"] = _kinds(rs)
         s["latencies_ms"] = [round(r["lat"], 3) for r in rs if r["ok"]]
-        # throughput por protocolo não é definido isoladamente (execução intercalada)
         s.pop("throughput_rps", None)
         s.pop("goodput_rps", None)
         report["per_protocol"][proto] = s

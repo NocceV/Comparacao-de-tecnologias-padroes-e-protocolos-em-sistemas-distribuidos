@@ -1,17 +1,5 @@
 version: "3.8"
 
-# ---------------------------------------------------------------------------
-# LIMITES DE RECURSOS IDÊNTICOS PARA OS 21 MICROSSERVIÇOS EXPERIMENTAIS
-# Todos os serviços (3 domínios x 7 tecnologias) recebem exatamente a mesma
-# cota de CPU e memória, garantindo paridade de infraestrutura entre as
-# tecnologias comparadas. Alterar apenas aqui para mudar a cota de todos.
-#   cpus         : 0,50 vCPU (CFS quota = 50 ms a cada 100 ms)
-#   mem_limit    : 256 MiB de RAM
-#   memswap_limit: 256 MiB (= mem_limit => swap desabilitado)
-#   pids_limit   : 256 processos/threads
-# Prometheus e Grafana (infraestrutura de observação, fora da comparação)
-# possuem limites próprios e não competem pelos recursos dos serviços.
-# ---------------------------------------------------------------------------
 x-service-limits: &service-limits
   cpus: "0.50"
   mem_limit: 256m
